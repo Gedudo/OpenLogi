@@ -200,9 +200,7 @@ impl AssetClient {
         dir: &Path,
         file: &FileEntry,
     ) -> Result<FetchOutcome, AssetError> {
-        // `name` comes from remote metadata; validate it down to a single
-        // path component before any path is built.
-        let dst = safe_component_path(dir, &file.name, "asset file name")?;
+        let dst = asset_file_path(dir, &file.name)?;
         if cached_matches(&dst, &file.sha256) {
             return Ok(FetchOutcome::CacheHit);
         }
@@ -317,6 +315,39 @@ pub fn safe_component_path(
     }
 }
 
+/// The filename in a registry's `images/device/` render directory.
+#[must_use]
+pub fn nested_device_image_name(name: &str) -> Option<&str> {
+    let filename = name.strip_prefix("images/device/")?;
+    (!matches!(filename, "" | "." | "..")
+        && filename
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
+    .then_some(filename)
+}
+
+/// Resolve a registry file in a local cache or bundle depot.
+///
+/// Keep remote subdirectory renders flat on disk so the atomic writer never
+/// follows a remote-selected parent directory. Flat registry names keep their
+/// existing locations.
+pub fn asset_file_path(depot: &Path, name: &str) -> Result<PathBuf, AssetError> {
+    const NESTED_PREFIX: &str = "openlogi-nested-";
+    if nested_device_image_name(name).is_some() {
+        return Ok(depot.join(format!("{NESTED_PREFIX}{}", sha256_hex(name.as_bytes()))));
+    }
+    if name
+        .get(..NESTED_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(NESTED_PREFIX))
+    {
+        return Err(AssetError::UnsafeComponent {
+            label: "asset file name".to_owned(),
+            component: name.to_owned(),
+        });
+    }
+    safe_component_path(depot, name, "asset file name")
+}
+
 /// Write `bytes` beside `dst` and atomically rename into place.
 ///
 /// The temporary file is created in the destination directory and committed via
@@ -362,7 +393,7 @@ pub fn cached_matches(path: &Path, expected_sha: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AssetClient, is_retryable, safe_component_path, write_replace};
+    use super::{AssetClient, asset_file_path, is_retryable, safe_component_path, write_replace};
     use std::path::Path;
     use ureq::Error;
 
@@ -437,6 +468,29 @@ mod tests {
                 safe_component_path(Path::new("/cache"), name, "asset").is_err(),
                 "{name:?} should be rejected"
             );
+        }
+    }
+
+    #[test]
+    fn nested_device_renders_stay_in_the_depot_without_aliasing_flat_names() {
+        let depot = Path::new("depot");
+        let nested = asset_file_path(depot, "images/device/side_hero.png").unwrap();
+        let flat = asset_file_path(depot, "side_hero.png").unwrap();
+        assert_eq!(nested.parent(), Some(depot));
+        assert_eq!(flat, depot.join("side_hero.png"));
+        assert_ne!(nested, flat);
+        assert!(
+            asset_file_path(depot, nested.file_name().unwrap().to_str().unwrap()).is_err(),
+            "a remote flat name must not alias a nested render's cache name"
+        );
+        for invalid in [
+            "images/device/../outside.png",
+            "images/device/%2e%2e",
+            "images/device/subdir/side.png",
+            "images/device/side\\hero.png",
+            "other/side_hero.png",
+        ] {
+            assert!(asset_file_path(depot, invalid).is_err(), "{invalid}");
         }
     }
 

@@ -24,6 +24,8 @@ use openlogi_assets::{AssetRegistry, FRONT_RENDER_FILES, FetchOutcome, METADATA_
 ///   carousel and the buttons-config view. Newer depots name them
 ///   `front_ext_N`, older ones `front_extN`; the `front_ext` prefix covers
 ///   both.
+/// - PNG renders under `images/device/`, where some G-series depots keep
+///   their front and side views.
 /// - `core_metadata_*.json` / `metadata_*.json` — per-variant hotspot
 ///   metadata. Depots whose variants are *handed* rather than coloured ship
 ///   no bare `core_metadata.json` at all (Lift has only
@@ -43,14 +45,20 @@ fn is_optional_asset(name: &str) -> bool {
     {
         return true;
     }
-    let path = std::path::Path::new(name);
+    let nested = http::nested_device_image_name(name);
+    let basename = nested.unwrap_or(name);
+    let path = std::path::Path::new(basename);
     let ext_is_png = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
     if !ext_is_png {
         return false;
     }
-    name.starts_with("front_ext") || name.starts_with("side_ext")
+    if nested.is_some() {
+        basename.starts_with("front_") || basename.starts_with("side_")
+    } else {
+        name.starts_with("front_ext") || name.starts_with("side_ext")
+    }
 }
 
 #[derive(Debug, Args)]
@@ -166,6 +174,13 @@ mod is_optional_asset_tests {
         assert!(is_optional_asset("front_ext1.png"));
         assert!(is_optional_asset("front_ext_2.png"));
         assert!(is_optional_asset("side_ext_3.png"));
+    }
+
+    #[test]
+    fn nested_device_renders_are_bundled() {
+        assert!(is_optional_asset("images/device/front_hero.png"));
+        assert!(is_optional_asset("images/device/side_hero.png"));
+        assert!(!is_optional_asset("images/device/../side_hero.png"));
     }
 
     #[test]

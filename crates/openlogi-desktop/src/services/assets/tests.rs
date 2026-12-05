@@ -1311,6 +1311,81 @@ fn a_drawable_colour_variant_keeps_its_renders_and_metadata() {
     assert_eq!(first_front_marker_x(&asset), Some(535.0));
 }
 
+#[test]
+fn wired_g502_hero_resolves_nested_front_and_side_renders() {
+    use crate::features::mouse::geometry::asset_hotspots_for_png;
+    use openlogi_core::binding::GamingLayout;
+
+    let root = tempfile::tempdir().expect("create temp dir");
+    let dir = root.path().join("g502_hero");
+    std::fs::create_dir(&dir).expect("create depot");
+    let front = asset_file_path(&dir, "images/device/front_hero.png").unwrap();
+    let side = asset_file_path(&dir, "images/device/side_hero.png").unwrap();
+    std::fs::write(&front, png_header(1391, 2700)).expect("write front");
+    std::fs::write(&side, png_header(936, 2700)).expect("write side");
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{"devices":[{"modelId":"g502_hero","resources":[
+            {"key":"device_image","src":"images/device/front_hero.png"},
+            {"key":"device_side","src":"images/device/side_hero.png"}]}]}"#,
+    )
+    .expect("write manifest");
+    std::fs::write(
+        dir.join("metadata.json"),
+        r#"{"images":[
+            {"key":"device_image","origin":{"width":1391,"height":2700},"assignments":[
+                {"slotId":"g502hero_g1_m1","marker":{"x":538,"y":614}},
+                {"slotId":"g502hero_g2_m1","marker":{"x":1110,"y":614}},
+                {"slotId":"g502hero_g3_m1","marker":{"x":800,"y":869}},
+                {"slotId":"g502hero_g7_m1","marker":{"x":315,"y":989}},
+                {"slotId":"g502hero_g8_m1","marker":{"x":320,"y":760}},
+                {"slotId":"g502hero_g9_m1","marker":{"x":835,"y":1387}},
+                {"slotId":"g502hero_g10_m1","marker":{"x":900,"y":869}},
+                {"slotId":"g502hero_g11_m1","marker":{"x":700,"y":869}}]},
+            {"key":"device_side","origin":{"width":936,"height":2700},"assignments":[
+                {"slotId":"g502hero_g4_m1","marker":{"x":580,"y":1800}},
+                {"slotId":"g502hero_g5_m1","marker":{"x":500,"y":1400}},
+                {"slotId":"g502hero_g6_m1","marker":{"x":270,"y":1250}}]}]}"#,
+    )
+    .expect("write metadata");
+    let index = index_of(
+        "g502_hero",
+        DeviceEntry {
+            model_id: "c08b".into(),
+            model_ids: vec!["c08b".into()],
+            display_name: "G502 HERO".into(),
+            kind: "MOUSE".into(),
+            asset_path: "v1/devices/g502_hero/".into(),
+            files: Vec::new(),
+        },
+    );
+    let resolver = resolver_over(&[root.path()], Some(index));
+    let model = DeviceModelInfo {
+        model_ids: [0xc08b, 0, 0],
+        ..bare_model()
+    };
+
+    let asset = resolver.resolve(&model, None).expect("HERO resolves");
+    assert_eq!(asset.image_path, front);
+    assert_eq!(
+        asset
+            .side_view
+            .as_ref()
+            .expect("side render resolves")
+            .image_path,
+        side
+    );
+    let layout = GamingLayout::for_model_key(&model.model_key()).expect("HERO layout");
+    let mut displayed: Vec<_> = asset_hotspots_for_png(&asset, Some(layout), 465.4, 540.)
+        .iter()
+        .filter_map(|hotspot| hotspot.id.button())
+        .collect();
+    displayed.sort_unstable();
+    let mut expected = layout.remappable().collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(displayed, expected);
+}
+
 const G502X_PLUS_EXT2_FRONT: &str = "3253a30b-28e6-4704-85ea-a14a2e5b5df6";
 const G502X_PLUS_EXT2_SIDE: &str = "1b909bb1-911c-42b7-bf07-b60be1655de5";
 

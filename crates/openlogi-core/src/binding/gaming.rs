@@ -89,6 +89,13 @@ pub const G502_LIGHTSPEED: GamingLayout = GamingLayout {
     stock_dpi_presets: &[400, 800, 1600, 3200, 6400],
 };
 
+/// Wired G502 HERO (USB PID `c08b`). Its 11-slot HID++ report matches the
+/// LIGHTSPEED's order (#2293). G HUB also ships the same host DPI presets.
+const G502_HERO: GamingLayout = GamingLayout {
+    model_keys: &["0c08b"],
+    ..G502_LIGHTSPEED
+};
+
 /// G903 LIGHTSPEED (wpid `0x4087`), dumped in #2178. Ambidextrous: the left
 /// side pair is Back and Forward, the right side pair is G6 and G7, and the
 /// DPI keys are G8 (down, left) and G9 (up, right). Slot 11 never reports.
@@ -129,7 +136,7 @@ pub const STANDARD_BUTTONS: GamingLayout = GamingLayout {
     stock_dpi_presets: &[],
 };
 
-const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G903_LIGHTSPEED];
+const LAYOUTS: &[&GamingLayout] = &[&G502_LIGHTSPEED, &G502_HERO, &G903_LIGHTSPEED];
 
 /// Whether a device is a G-series mouse, and which buttons it offers. The
 /// agent, the tabs and the Buttons panel all ask this one verdict.
@@ -288,6 +295,39 @@ mod tests {
                 "extended model id {extended_model_id}"
             );
         }
+    }
+
+    #[test]
+    fn wired_g502_hero_exposes_all_nine_secondary_buttons() {
+        let caps = Capabilities::from_feature_ids(&[0x2201, 0x8070, 0x8100, 0x8110]);
+        let Some(GamingButtons::Dumped(layout)) = GamingButtons::for_device("0c08b", Some(&caps))
+        else {
+            panic!("the wired HERO needs a host-mode layout");
+        };
+        assert_eq!(
+            layout.remappable().collect::<Vec<_>>(),
+            [
+                ButtonId::MiddleClick,
+                ButtonId::Back,
+                ButtonId::Forward,
+                ButtonId::G6,
+                ButtonId::G7,
+                ButtonId::G8,
+                ButtonId::G9,
+                ButtonId::WheelTiltRight,
+                ButtonId::WheelTiltLeft,
+            ]
+        );
+        assert!(layout.needs_host_mode(ButtonId::G6));
+        assert!(!layout.needs_host_mode(ButtonId::Back));
+        assert_eq!(
+            layout.stock_action(ButtonId::G7),
+            Some(Action::PreviousDpiPreset)
+        );
+        assert_eq!(
+            layout.stock_action(ButtonId::G8),
+            Some(Action::NextDpiPreset)
+        );
     }
 
     #[test]
