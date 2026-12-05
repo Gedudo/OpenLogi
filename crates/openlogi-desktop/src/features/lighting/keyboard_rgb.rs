@@ -1,8 +1,8 @@
-//! RGB keyboard lighting controls.
+//! RGB lighting controls for supported devices.
 //!
 //! A palette of color swatches, an on/off toggle, and a brightness slider,
 //! persisted per device via [`AppState::commit_lighting`] and pushed to the
-//! keyboard through `openlogi_agent_core::hardware::set_lighting_in_background`
+//! device through `openlogi_agent_core::hardware::set_lighting_in_background`
 //! (the agent, over IPC — the GUI has no device I/O of its own).
 
 use crate::ui::theme::FocusRingStyle as _;
@@ -31,8 +31,7 @@ const SWATCH: f32 = 24.;
 const SWATCH_RING: f32 = 2.;
 const SWATCH_RING_GAP: f32 = 2.;
 
-/// Preset colors. Deliberately small — covering the common keyboard accent
-/// colors.
+/// A small palette of common accent colors.
 const PALETTE: &[Rgb] = &[
     Rgb::new(0xff, 0x3b, 0x30),
     Rgb::new(0xff, 0x95, 0x00),
@@ -51,8 +50,7 @@ fn custom_color(current: &Lighting) -> Option<Rgb> {
     (current.enabled && !PALETTE.contains(&current.color)).then_some(current.color)
 }
 
-/// A picker color as the 8-bit RGB the keyboard takes. The keys have no
-/// alpha, so a translucent pick lights them at full color.
+/// The hardware takes 8-bit RGB and ignores alpha.
 fn rgb_of(color: Hsla) -> Rgb {
     #[expect(
         clippy::cast_possible_truncation,
@@ -150,7 +148,7 @@ impl PickerEdit {
 /// Turn the lighting on in `color`. Every explicit pick is written, even one
 /// that matches what the panel shows: with nothing saved, that is only the
 /// default.
-fn light_the_keys(color: Rgb, cx: &mut App) {
+fn apply_color(color: Rgb, cx: &mut App) {
     AppState::apply(cx, |state| {
         let mut next = state.lighting();
         next.enabled = true;
@@ -253,13 +251,11 @@ impl LightingPanel {
             std::mem::replace(&mut self.edit, PickerEdit::Closed).next(open, &current, report);
         self.edit = edit;
         if let Some(color) = write {
-            light_the_keys(color, cx);
+            apply_color(color, cx);
         }
     }
 
-    /// The custom-color control: the picker's trigger in a swatch-sized ring.
-    /// It shows the current color when that is none of the presets, and a
-    /// palette icon otherwise.
+    /// The labeled picker trigger shows the current custom color or a palette icon.
     fn custom_control(
         &self,
         current: &Lighting,
@@ -283,7 +279,7 @@ impl LightingPanel {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(SWATCH + 2. * outer))
+            .min_h(px(SWATCH + 2. * outer))
             .p(px(SWATCH_RING_GAP))
             .rounded(pal.control_radius + px(outer))
             .border(px(SWATCH_RING))
@@ -296,6 +292,7 @@ impl LightingPanel {
             .child(
                 ColorPicker::new(&self.picker)
                     .with_size(Size::Size(px(SWATCH)))
+                    .label(tr!("lighting.custom_color"))
                     .featured_colors(
                         PALETTE
                             .iter()
@@ -311,7 +308,19 @@ impl LightingPanel {
 impl Render for LightingPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
-        let lighting = AppState::try_read(cx).map_or_else(Default::default, AppState::lighting);
+        let state = AppState::try_read(cx);
+        let lighting = state.map_or_else(Default::default, AppState::lighting);
+        let keyboard = state
+            .and_then(AppState::current_record)
+            .is_some_and(|record| record.kind.is_keyboard_family());
+        let (title, description) = if keyboard {
+            (
+                tr!("device.light_the_keys"),
+                tr!("lighting.keyboard_lighting_description"),
+            )
+        } else {
+            (tr!("device.lighting"), gpui::SharedString::default())
+        };
 
         // Pull the slider thumb to the active device's brightness whenever it
         // changed in `AppState` (device switch / external edit), without
@@ -336,13 +345,11 @@ impl Render for LightingPanel {
         v_flex()
             .gap_3()
             .w_full()
-            // The tab and the card already say "Lighting"; the row names what
-            // the switch does to the keyboard instead.
             .child(toggle_row(
                 "light-row",
                 pal,
-                tr!("device.light_the_keys"),
-                tr!("lighting.keyboard_lighting_description"),
+                title,
+                description,
                 Toggle::new("light-toggle")
                     .selected(lighting.enabled)
                     .on_change(|enabled, _window, cx| {
@@ -426,7 +433,7 @@ fn swatch(color: Rgb, current: &Lighting, pal: Palette) -> impl IntoElement {
                 .border_color(pal.border)
                 .bg(rgb(color.packed())),
         )
-        .on_click(move |_event, _window, cx| light_the_keys(color, cx))
+        .on_click(move |_event, _window, cx| apply_color(color, cx))
 }
 
 #[cfg(test)]

@@ -258,6 +258,14 @@ mod picker {
         cx: &mut TestAppContext,
         unit_ids: &[[u8; 4]],
     ) -> UnboundedReceiver<Command> {
+        install_devices(cx, unit_ids, DeviceKind::Keyboard)
+    }
+
+    fn install_devices(
+        cx: &mut TestAppContext,
+        unit_ids: &[[u8; 4]],
+        kind: DeviceKind,
+    ) -> UnboundedReceiver<Command> {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -265,11 +273,9 @@ mod picker {
                 .iter()
                 .map(|&unit_id| {
                     let mut inventory = crate::state::tests::direct_inventory(unit_id);
-                    inventory.paired[0].kind = DeviceKind::Keyboard;
-                    inventory.paired[0].capabilities = Some(Capabilities {
-                        lighting: true,
-                        ..Capabilities::default()
-                    });
+                    inventory.paired[0].kind = kind;
+                    inventory.paired[0].capabilities =
+                        Some(Capabilities::from_feature_ids(&[0x8070]));
                     inventory
                 })
                 .collect();
@@ -349,6 +355,26 @@ mod picker {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert!(!is_open(&picker, cx));
+        assert_eq!(current(cx), (true, CUSTOM));
+        assert_eq!(lighting_writes(&mut receiver), 1);
+    }
+
+    #[gpui::test]
+    fn the_picker_sends_a_custom_color_to_an_rgb_mouse(cx: &mut TestAppContext) {
+        let _locale = crate::services::i18n::LOCALE_LOCK.lock().unwrap();
+        let mut receiver = install_devices(cx, &[[1, 2, 3, 4]], DeviceKind::Mouse);
+        let (panel, cx) = cx.add_window_view(LightingPanel::new);
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+
+        lighting_writes(&mut receiver);
+        let picker = picker_of(&panel, cx);
+        click_custom_control(cx);
+        type_hex(&picker, "00ffaa", cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
         assert_eq!(current(cx), (true, CUSTOM));
         assert_eq!(lighting_writes(&mut receiver), 1);
     }
